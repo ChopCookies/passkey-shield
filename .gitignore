@@ -1,0 +1,8 @@
+# build output
+dist/
+.browser-profile/
+.venv/
+node_modules/
+__pycache__/
+*.pyc
+.DS_Store
