@@ -65,7 +65,7 @@ def build(target: str, manifest_src: str, zip_name: str | None) -> Path:
     return out
 
 
-build("chromium", "manifest.chromium.json", None)
-build("opera", "manifest.chromium.json", None)
+build("chromium", "manifest.chromium.json", "passkey-shield-chromium.zip")
+build("opera", "manifest.chromium.json", "passkey-shield-opera.zip")
 build("firefox", "manifest.firefox.json", "passkey-shield-firefox.zip")
 print("done")

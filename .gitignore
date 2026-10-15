@@ -1,5 +1,4 @@
-# build output
-dist/
+# build output is committed so users can download prebuilt extensions directly
 .browser-profile/
 .venv/
 node_modules/

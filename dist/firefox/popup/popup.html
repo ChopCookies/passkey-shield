@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Passkey Shield</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <h1>Passkey Shield</h1>
+
+  <label class="row master">
+    <input type="checkbox" id="enabled">
+    Blocking active
+  </label>
+
+  <fieldset>
+    <legend>Block</legend>
+    <label><input type="checkbox" id="blockModal"> Passkey login prompts</label>
+    <label><input type="checkbox" id="blockConditional"> Passkey autofill</label>
+    <label><input type="checkbox" id="blockCreate"> Passkey creation nudges</label>
+  </fieldset>
+
+  <fieldset>
+    <legend>Scope</legend>
+    <label><input type="radio" name="mode" value="everywhere"> Everywhere, except the list below</label>
+    <label><input type="radio" name="mode" value="custom"> Only on the sites listed below</label>
+    <textarea id="domains" rows="5" spellcheck="false"
+      placeholder="one domain per line, e.g. login.microsoftonline.com"></textarea>
+  </fieldset>
+
+  <div class="row" id="siteRow" hidden>
+    <span id="siteHost"></span>
+    <button id="siteBtn"></button>
+  </div>
+
+  <div class="row actions">
+    <button id="save" class="primary">Save</button>
+    <span id="status"></span>
+    <span id="count" title="Blocked passkey attempts so far"></span>
+  </div>
+
+  <script src="popup.js"></script>
+</body>
+</html>
