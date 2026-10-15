@@ -2,7 +2,17 @@
 
 Browser extension that blocks passkey (WebAuthn) prompts: login popups, autofill suggestions, and "create a passkey" nudges. Built for people who are tired of Microsoft accounts (and others) pushing passkeys into every login.
 
-Works on Chrome, Chromium, Opera, Edge, Brave, Vivaldi and Firefox 128+.
+Works on Chrome, Chromium, Opera, Edge, Brave, Vivaldi and Firefox 140+ (desktop) / 142+ (Android).
+
+## Download prebuilt
+
+Grab the ready-to-load zips from the [latest release](https://github.com/ChopCookies/passkey-shield/releases/latest):
+
+- `passkey-shield-firefox.zip` — Firefox (also the file to submit/sign on AMO)
+- `passkey-shield-chromium.zip` — Chrome, Edge, Brave, Vivaldi, Chromium
+- `passkey-shield-opera.zip` — Opera
+
+The `dist/` folder in this repo contains the same builds unpacked.
 
 ## How it works
 
@@ -31,6 +41,8 @@ Same as Chrome, but select `dist/opera/` and load via `opera://extensions` (Deve
    (or install `dist/passkey-shield-firefox.zip` via the same dialog)
 
 Temporary add-ons are removed when Firefox closes. For a persistent install, the zip can be signed on [addons.mozilla.org](https://addons.mozilla.org/developers/) (self-distribution signing is free and does not require store listing).
+
+The Firefox manifest declares `data_collection_permissions: required ["none"]` (the extension collects and transmits nothing), as mandatory for AMO submissions since November 2025.
 
 ## Usage
 
