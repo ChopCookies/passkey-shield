@@ -16,6 +16,7 @@ SRC = ROOT / "src"
 DIST = ROOT / "dist"
 
 COPY = [
+    "shared/core.js",
     "background/sw.js",
     "content/relay.js",
     "popup/popup.html",

@@ -15,17 +15,23 @@ const SITE_FIELDS = {
   blockConditional: "siteConditional",
   blockCreate: "siteCreate"
 };
+const MUTATIONS = ["save", "siteBtn", "saveSite", "clearSite", "reset"];
 let activeHost = "";
+let ready = false;
+let busy = false;
 
 function hostOf(url) {
   try {
     const parsed = new URL(url);
-    return /^https?:$/.test(parsed.protocol) ? parsed.hostname : "";
+    return /^https?:$/.test(parsed.protocol) ? psNormalizeHost(parsed.hostname) || "" : "";
   } catch (_) { return ""; }
 }
 
 async function getCfg() {
-  return Object.assign({}, PS_DEFAULTS, await chrome.storage.sync.get(PS_DEFAULTS));
+  const cfg = Object.assign({}, PS_DEFAULTS, await chrome.storage.sync.get(PS_DEFAULTS));
+  cfg.siteOverrides = psSiteOverrides(cfg.siteOverrides);
+  cfg.domains = psValidateDomains(cfg.domains);
+  return cfg;
 }
 
 async function applyConfig() {
@@ -41,34 +47,52 @@ async function showCounts() {
 }
 
 function showSite(cfg) {
-  const override = Object.hasOwn(cfg.siteOverrides || {}, activeHost) ? cfg.siteOverrides[activeHost] : {};
+  const overrides = psSiteOverrides(cfg.siteOverrides);
+  const override = overrides[activeHost] || {};
   for (const [key, id] of Object.entries(SITE_FIELDS)) {
     $(id).checked = typeof override[key] === "boolean" ? override[key] : cfg[key];
   }
-  $("siteStatus").textContent = Object.hasOwn(cfg.siteOverrides || {}, activeHost) ?
+  $("siteStatus").textContent = Object.hasOwn(overrides, activeHost) ?
     "Site override saved" : "Using global settings";
 }
 
-async function init() {
-  const cfg = await getCfg();
-  for (const key of ["enabled", "blockModal", "blockConditional", "blockCreate", "hideSupport"]) {
-    $(key).checked = cfg[key];
+function updateButtons() {
+  for (const id of MUTATIONS) {
+    $(id).disabled = !ready || busy ||
+      (["siteBtn", "saveSite", "clearSite"].includes(id) && !activeHost);
   }
-  const modeInput = document.querySelector('input[name="mode"][value="' + cfg.mode + '"]');
-  if (modeInput) { modeInput.checked = true; }
-  $("domains").value = (cfg.domains || []).join("\n");
+}
 
+async function init() {
+  ready = false;
+  activeHost = "";
+  updateButtons();
+  $("retry").hidden = true;
+  $("siteSection").hidden = true;
   try {
+    const cfg = await getCfg();
+    for (const key of ["enabled", "blockModal", "blockConditional", "blockCreate", "hideSupport"]) {
+      $(key).checked = cfg[key];
+    }
+    const modeInput = document.querySelector('input[name="mode"][value="' + cfg.mode + '"]');
+    if (modeInput) { modeInput.checked = true; }
+    $("domains").value = cfg.domains.join("\n");
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
     activeHost = tab && tab.url ? hostOf(tab.url) : "";
-  } catch (_) {}
-  if (activeHost) {
-    $("siteSection").hidden = false;
-    $("siteHost").textContent = activeHost;
-    setSiteButton((cfg.domains || []).includes(activeHost));
-    showSite(cfg);
+    if (activeHost) {
+      $("siteSection").hidden = false;
+      $("siteHost").textContent = activeHost;
+      setSiteButton(cfg.domains.includes(activeHost));
+      showSite(cfg);
+    }
+    await showCounts();
+    ready = true;
+    $("status").textContent = "";
+  } catch (error) {
+    $("status").textContent = error.message || "Could not load settings. Try again.";
+    $("retry").hidden = false;
   }
-  await showCounts();
+  updateButtons();
 }
 
 function setSiteButton(inList) {
@@ -78,15 +102,17 @@ function setSiteButton(inList) {
 // Surface async failures instead of claiming settings were successfully applied.
 function action(id, status, run) {
   $(id).onclick = async () => {
-    $(id).disabled = true;
+    if (!ready || busy || $(id).disabled) { return; }
+    busy = true;
+    updateButtons();
     try { await run(); }
     catch (error) { $(status).textContent = error.message || "Could not save. Try again."; }
-    finally { $(id).disabled = false; }
+    finally { busy = false; updateButtons(); }
   };
 }
 
 action("save", "status", async () => {
-  const domains = $("domains").value.split(/\n+/).map((s) => s.trim()).filter(Boolean);
+  const domains = psValidateDomains($("domains").value.split(/\n+/).map((s) => s.trim()).filter(Boolean));
   const modeInput = document.querySelector('input[name="mode"]:checked');
   await chrome.storage.sync.set({
     enabled: $("enabled").checked,
@@ -98,6 +124,7 @@ action("save", "status", async () => {
     domains: domains
   });
   await applyConfig();
+  $("domains").value = domains.join("\n");
   if (activeHost) {
     showSite(await getCfg());
     setSiteButton(domains.includes(activeHost));
@@ -108,7 +135,7 @@ action("save", "status", async () => {
 action("siteBtn", "siteStatus", async () => {
   if (!activeHost) { return; }
   const cur = await getCfg();
-  const list = (cur.domains || []).filter(Boolean);
+  const list = cur.domains.slice();
   const idx = list.indexOf(activeHost);
   if (idx >= 0) { list.splice(idx, 1); } else { list.push(activeHost); }
   await chrome.storage.sync.set({ domains: list });
@@ -124,7 +151,7 @@ action("saveSite", "siteStatus", async () => {
   const entry = {};
   for (const [key, id] of Object.entries(SITE_FIELDS)) { entry[key] = $(id).checked; }
   overrides[activeHost] = entry;
-  await chrome.storage.sync.set({ siteOverrides: overrides });
+  await chrome.storage.sync.set({ siteOverrides: psSiteOverrides(overrides) });
   await applyConfig();
   showSite(await getCfg());
 });
@@ -134,7 +161,7 @@ action("clearSite", "siteStatus", async () => {
   const cfg = await getCfg();
   const overrides = Object.assign(Object.create(null), cfg.siteOverrides);
   delete overrides[activeHost];
-  await chrome.storage.sync.set({ siteOverrides: overrides });
+  await chrome.storage.sync.set({ siteOverrides: psSiteOverrides(overrides) });
   await applyConfig();
   showSite(await getCfg());
 });
@@ -154,11 +181,10 @@ for (const button of document.querySelectorAll("button.info")) {
   };
 }
 
+$("retry").onclick = init;
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area === "local" && (changes.blockedTotal || changes.blockedBySite)) {
     showCounts().catch(() => {});
   }
 });
-document.addEventListener("DOMContentLoaded", () => {
-  init().catch((error) => { $("status").textContent = error.message; });
-});
+document.addEventListener("DOMContentLoaded", init);

@@ -37,29 +37,31 @@
     <legend>This site</legend>
     <div class="row" id="siteRow">
       <span id="siteHost"></span>
-      <button id="siteBtn"></button>
+      <button id="siteBtn" disabled></button>
     </div>
     <label><input type="checkbox" id="siteModal"> Passkey login prompts</label>
     <label><input type="checkbox" id="siteConditional"> Passkey autofill</label>
     <label><input type="checkbox" id="siteCreate"> Passkey creation nudges</label>
     <div class="row">
-      <button id="saveSite">Save for this site</button>
-      <button id="clearSite">Clear override</button>
+      <button id="saveSite" disabled>Save for this site</button>
+      <button id="clearSite" disabled>Clear override</button>
     </div>
     <p class="help" id="siteStatus" role="status"></p>
     <p class="help">Uses the saved scope. Reload the site after saving changes.</p>
   </fieldset>
 
   <div class="row actions">
-    <button id="save" class="primary">Save</button>
+    <button id="save" class="primary" disabled>Save</button>
+    <button id="retry" hidden>Retry loading</button>
     <span id="status" role="status"></span>
   </div>
   <div class="row counters">
     <span id="count" title="Blocked passkey attempts so far">blocked: 0</span>
-    <button id="reset">Reset</button>
+    <button id="reset" disabled>Reset</button>
   </div>
   <p id="siteCount">blocked on this site: 0</p>
 
+  <script src="../shared/core.js"></script>
   <script src="popup.js"></script>
 </body>
 </html>

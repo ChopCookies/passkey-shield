@@ -2,35 +2,51 @@
 // Chromium: loaded via importScripts() from the service worker.
 // Firefox:  loaded via background.scripts before background/sw.js (same global scope).
 
+// Canonical hosts: lowercase DNS without a final dot, unbracketed IPv6.
 function psNormalizeHost(raw) {
-  let s = String(raw == null ? "" : raw).trim().toLowerCase();
+  if (typeof raw !== "string") { return null; }
+  let s = raw.trim().toLowerCase();
   if (!s) { return null; }
-  s = s.replace(/^[a-z][a-z0-9+.-]*:\/\//, "");   // strip scheme
-  s = s.split(/[/?#]/)[0];                        // strip path/query/fragment
-  if (s.includes("@")) { s = s.slice(s.lastIndexOf("@") + 1); } // strip userinfo
-  if (s.startsWith("[")) {                        // IPv6 literal
-    const end = s.indexOf("]");
-    if (end === -1) { return null; }
-    s = s.slice(1, end);
-  } else {
-    s = s.split(":")[0];                          // strip port
+  s = s.replace(/^[a-z][a-z0-9+.-]*:\/\//, "");
+  s = s.split(/[/?#]/)[0];
+  if (s.includes("@")) { s = s.slice(s.lastIndexOf("@") + 1); }
+  if (s.startsWith("[") || (s.match(/:/g) || []).length > 1) {
+    // Bare IPv6 has no port; bracketed IPv6 may have a numeric port only.
+    const match = s.startsWith("[") ? /^(\[[^\]]+\])(?::(\d+))?$/.exec(s) : null;
+    if (s.startsWith("[") && !match) { return null; }
+    try {
+      const parsed = new URL("http://" + (match ? s : "[" + s + "]"));
+      return parsed.hostname.slice(1, -1);
+    } catch (_) { return null; }
   }
-  if (!s) { return null; }
+  const match = /^([^:]+)(?::(\d+))?$/.exec(s);
+  if (!match || (match[2] && Number(match[2]) > 65535)) { return null; }
+  s = match[1].replace(/\.$/, "");
   let wildcard = false;
   if (s.startsWith("*.")) { wildcard = true; s = s.slice(2); }
-  if (!s || s.startsWith("-") || s.endsWith("-")) { return null; }
-  const label = "[a-z0-9]([a-z0-9-]*[a-z0-9])?";
-  const re = new RegExp("^(" + label + "\\.)*" + label + "$");
-  const isIPv4 = /^(\d{1,3}\.){3}\d{1,3}$/.test(s);
-  const isIPv6 = /^[0-9a-f:]+$/.test(s) && s.includes(":");
-  const isLocal = s === "localhost";
-  if (!isIPv4 && !isIPv6 && !isLocal && !re.test(s)) { return null; }
+  const label = "[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?";
+  const re = new RegExp("^(?:" + label + "\\.)*" + label + "$");
+  if (s.length > 253 || !re.test(s)) { return null; }
+  // URL parsing also rejects invalid numeric IPv4 forms and canonicalizes valid ones.
+  try { s = new URL("http://" + s).hostname; } catch (_) { return null; }
   return wildcard ? "*." + s : s;
 }
 
 function psToPattern(host) {
+  host = psNormalizeHost(host);
   if (!host) { return null; }
-  return "*://" + (host.includes(":") && !host.startsWith("[") ? "[" + host + "]" : host) + "/*";
+  return "*://" + (host.includes(":") ? "[" + host + "]" : host) + "/*";
+}
+
+// User-edited lists must fail visibly before any write or registration change.
+function psValidateDomains(domains) {
+  if (!Array.isArray(domains)) { throw new Error("Invalid domain list"); }
+  const hosts = domains.map((raw) => {
+    const host = psNormalizeHost(raw);
+    if (!host) { throw new Error("Invalid domain: " + String(raw)); }
+    return host;
+  });
+  return [...new Set(hosts)];
 }
 
 function psDomainPatterns(domains) {
@@ -51,13 +67,18 @@ function psSiteOverrides(value) {
   if (!value || typeof value !== "object" || Array.isArray(value)) { return out; }
   for (const [raw, entry] of Object.entries(value)) {
     const host = psNormalizeHost(raw);
-    if (!host || (host !== raw && "[" + host + "]" !== raw) || host.startsWith("*.") ||
+    // Keys must be host-only, not a URL, wildcard, userinfo or host:port.
+    const key = raw.toLowerCase().replace(/\.$/, "");
+    const hostOnly = key === host || (host && key === "[" + host + "]") ||
+      (host && host.includes(":") && /^[0-9a-f:.]+$/.test(key)) ||
+      (host && /^\[[0-9a-f:.]+\]$/.test(key));
+    if (!host || !hostOnly || host.startsWith("*.") ||
         !entry || typeof entry !== "object" || Array.isArray(entry)) { continue; }
     const clean = {};
     for (const key of ["blockModal", "blockConditional", "blockCreate"]) {
       if (typeof entry[key] === "boolean") { clean[key] = entry[key]; }
     }
-    out[host] = clean;
+    if (Object.keys(clean).length) { out[host] = clean; }
   }
   return out;
 }
@@ -67,6 +88,8 @@ function psEffectiveCfg(cfg, override) {
 }
 
 function psHostInScope(host, cfg) {
+  host = psNormalizeHost(host);
+  if (!host || host.startsWith("*.")) { return false; }
   const listed = (cfg.domains || []).some((raw) => {
     const domain = psNormalizeHost(raw);
     if (!domain) { return false; }

@@ -35,18 +35,52 @@ async function psDetectFirefox() {
 }
 
 let psChain = Promise.resolve();
-function psSchedule() {
-  psChain = psChain.catch(() => {}).then(psApplyCfg).then(psUpdateBadge);
-  return psChain;
+let psQueuedKey = null;
+let psAppliedKey = null;
+let psLastGood = null;
+async function psSchedule() {
+  // Capture and validate this revision before touching the working registrations.
+  const cfg = await psGetCfg();
+  cfg.domains = psValidateDomains(cfg.domains);
+  cfg.siteOverrides = psSiteOverrides(cfg.siteOverrides);
+  const key = JSON.stringify(cfg);
+  if (key === psQueuedKey) { return psChain; }
+  psQueuedKey = key;
+  psChain = psChain.catch(() => {}).then(async () => {
+    if (key !== psAppliedKey) {
+      psAppliedKey = null;
+      await psApplyCfg(cfg);
+      psAppliedKey = key;
+    }
+    await psUpdateBadge();
+  });
+  const scheduled = psChain;
+  const clear = () => {
+    if (psChain === scheduled) { psQueuedKey = null; }
+  };
+  scheduled.then(clear, clear);
+  return scheduled;
 }
 
-async function psApplyCfg() {
-  const cfg = await psGetCfg();
+function psPlanKey(scripts) {
+  return JSON.stringify(scripts.map((s) => ({
+    id: s.id.replace(/@slot-\d+$/, ""),
+    matches: s.matches,
+    excludeMatches: s.excludeMatches || [],
+    js: s.js || [],
+    runAt: s.runAt || "document_idle",
+    allFrames: !!s.allFrames,
+    world: s.world || "ISOLATED",
+    matchOriginAsFallback: !!s.matchOriginAsFallback
+  })).sort((a, b) => a.id.localeCompare(b.id)));
+}
+
+async function psApplyCfg(cfg) {
   const scripts = [];
   const firefox = await psDetectFirefox();
   const patterns = psDomainPatterns(cfg.domains);
   const overrides = psSiteOverrides(cfg.siteOverrides);
-  const hosts = Object.keys(overrides);
+  const hosts = Object.keys(overrides).sort();
   const addEngine = (id, matches, excludeMatches, effective) => {
     const patch = psPickPatchFile(effective);
     const files = cfg.hideSupport ? ["content/relay.js"] : [];
@@ -68,9 +102,9 @@ async function psApplyCfg() {
   if (cfg.enabled && (cfg.mode !== "custom" || patterns.length)) {
     addEngine("engine", cfg.mode === "custom" ? patterns : ["<all_urls>"],
       (cfg.mode === "custom" ? [] : patterns).concat(hosts.map(psToPattern)), cfg);
-    hosts.forEach((host, index) => {
+    hosts.forEach((host) => {
       if (!psHostInScope(host, cfg)) { return; }
-      addEngine("site-" + index, [psToPattern(host)], [], psEffectiveCfg(cfg, overrides[host]));
+      addEngine("site-" + host, [psToPattern(host)], [], psEffectiveCfg(cfg, overrides[host]));
     });
     scripts.push({
       id: CS_PREFIX + "relay",
@@ -81,11 +115,33 @@ async function psApplyCfg() {
     });
   }
 
-  // Replace only our registrations. Registering a batch validates it as a unit.
-  const current = await chrome.scripting.getRegisteredContentScripts();
-  const ids = current.filter((s) => s.id.startsWith(CS_PREFIX)).map((s) => s.id);
-  if (ids.length) { await chrome.scripting.unregisterContentScripts({ ids: ids }); }
-  if (scripts.length) { await chrome.scripting.registerContentScripts(scripts); }
+  // Stage a validated replacement before removing the last-known-good plan.
+  // A rejected batch therefore never leaves a no-registration interval.
+  const current = (await chrome.scripting.getRegisteredContentScripts())
+    .filter((s) => s.id.startsWith(CS_PREFIX));
+  if (psLastGood === null) { psLastGood = current; }
+  if (psPlanKey(current) === psPlanKey(scripts)) { psLastGood = current; return; }
+  let slot = 0;
+  while (current.some((s) => s.id.endsWith("@slot-" + slot))) { slot++; }
+  const staged = scripts.map((s) => Object.assign({}, s, { id: s.id + "@slot-" + slot }));
+  try {
+    if (staged.length) { await chrome.scripting.registerContentScripts(staged); }
+    if (current.length) {
+      await chrome.scripting.unregisterContentScripts({ ids: current.map((s) => s.id) });
+    }
+    psLastGood = staged;
+  } catch (error) {
+    // Also recover from a partial teardown or a non-atomic browser failure.
+    const remaining = (await chrome.scripting.getRegisteredContentScripts())
+      .filter((s) => s.id.startsWith(CS_PREFIX));
+    const missing = psLastGood.filter((s) => !remaining.some((r) => r.id === s.id));
+    if (missing.length) { await chrome.scripting.registerContentScripts(missing); }
+    const extra = remaining.filter((s) => !psLastGood.some((g) => g.id === s.id));
+    if (extra.length) {
+      await chrome.scripting.unregisterContentScripts({ ids: extra.map((s) => s.id) });
+    }
+    throw error;
+  }
 }
 
 async function psUpdateBadge() {
