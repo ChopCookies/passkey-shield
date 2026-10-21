@@ -86,8 +86,38 @@ button:hover {
   color: #2e7d43;
 }
 
+[hidden] {
+  display: none !important;
+}
+
+.toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+button.info {
+  padding: 0;
+  width: 19px;
+  height: 19px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.help {
+  font-size: 12px;
+  margin: 4px 0;
+}
+
+.counters {
+  justify-content: space-between;
+}
+
+#siteCount {
+  margin: 4px 0;
+}
+
 #count {
-  margin-left: auto;
   color: #c0392b;
   font-weight: 600;
 }

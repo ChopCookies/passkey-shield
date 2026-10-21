@@ -15,9 +15,14 @@
 
   <fieldset>
     <legend>Block</legend>
-    <label><input type="checkbox" id="blockModal"> Passkey login prompts</label>
-    <label><input type="checkbox" id="blockConditional"> Passkey autofill</label>
-    <label><input type="checkbox" id="blockCreate"> Passkey creation nudges</label>
+    <div class="toggle"><label><input type="checkbox" id="blockModal"> Passkey login prompts</label><button type="button" class="info" data-help="modalHelp" aria-label="About login prompts" aria-expanded="false" title="Stops the browser popup asking you to sign in with a passkey.">?</button></div>
+    <p class="help" id="modalHelp" hidden>Stops the browser popup asking you to sign in with a passkey.</p>
+    <div class="toggle"><label><input type="checkbox" id="blockConditional"> Passkey autofill</label><button type="button" class="info" data-help="conditionalHelp" aria-label="About passkey autofill" aria-expanded="false" title="Stops passkey suggestions in sign-in fields.">?</button></div>
+    <p class="help" id="conditionalHelp" hidden>Stops passkey suggestions in sign-in fields.</p>
+    <div class="toggle"><label><input type="checkbox" id="blockCreate"> Passkey creation nudges</label><button type="button" class="info" data-help="createHelp" aria-label="About creation nudges" aria-expanded="false" title="Stops sites asking the browser to create a new passkey.">?</button></div>
+    <p class="help" id="createHelp" hidden>Stops sites asking the browser to create a new passkey.</p>
+    <label><input type="checkbox" id="hideSupport"> Hide passkey support from sites</label>
+    <p class="help">Best effort. Also hides browser password APIs. Off by default.</p>
   </fieldset>
 
   <fieldset>
@@ -28,16 +33,32 @@
       placeholder="one domain per line, e.g. login.microsoftonline.com"></textarea>
   </fieldset>
 
-  <div class="row" id="siteRow" hidden>
-    <span id="siteHost"></span>
-    <button id="siteBtn"></button>
-  </div>
+  <fieldset id="siteSection" hidden>
+    <legend>This site</legend>
+    <div class="row" id="siteRow">
+      <span id="siteHost"></span>
+      <button id="siteBtn"></button>
+    </div>
+    <label><input type="checkbox" id="siteModal"> Passkey login prompts</label>
+    <label><input type="checkbox" id="siteConditional"> Passkey autofill</label>
+    <label><input type="checkbox" id="siteCreate"> Passkey creation nudges</label>
+    <div class="row">
+      <button id="saveSite">Save for this site</button>
+      <button id="clearSite">Clear override</button>
+    </div>
+    <p class="help" id="siteStatus" role="status"></p>
+    <p class="help">Uses the saved scope. Reload the site after saving changes.</p>
+  </fieldset>
 
   <div class="row actions">
     <button id="save" class="primary">Save</button>
-    <span id="status"></span>
-    <span id="count" title="Blocked passkey attempts so far"></span>
+    <span id="status" role="status"></span>
   </div>
+  <div class="row counters">
+    <span id="count" title="Blocked passkey attempts so far">blocked: 0</span>
+    <button id="reset">Reset</button>
+  </div>
+  <p id="siteCount">blocked on this site: 0</p>
 
   <script src="popup.js"></script>
 </body>

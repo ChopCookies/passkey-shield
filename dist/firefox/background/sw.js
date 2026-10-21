@@ -1,7 +1,9 @@
 // Passkey Shield - background (Chromium service worker / Firefox event page).
-// Dynamically registers the MAIN-world WebAuthn blocker per config.
-// NOTE: tools/build.py inlines shared/core.js at the __INLINE_CORE__ marker
-// (importScripts at top level killed script evaluation in Chromium 153).
+// Exact-host registrations select the effective three-toggle patch at document_start.
+// The global registration excludes override hosts; scope still gates both paths.
+// Hide support uses relay.js as a synchronous MAIN-world bootstrap before the patch,
+// not an asynchronous message. The same file separately relays events in ISOLATED.
+// tools/build.py inlines shared/core.js at the marker below.
 
 // Passkey Shield - shared helpers (plain script, defines globals).
 // Chromium: loaded via importScripts() from the service worker.
@@ -35,7 +37,7 @@ function psNormalizeHost(raw) {
 
 function psToPattern(host) {
   if (!host) { return null; }
-  return "*://" + host + "/*";
+  return "*://" + (host.includes(":") && !host.startsWith("[") ? "[" + host + "]" : host) + "/*";
 }
 
 function psDomainPatterns(domains) {
@@ -48,6 +50,37 @@ function psDomainPatterns(domains) {
     if (p && !seen.has(p)) { seen.add(p); out.push(p); }
   }
   return out;
+}
+
+// Overrides are exact hostnames, never wildcard rules. Ignore malformed values.
+function psSiteOverrides(value) {
+  const out = Object.create(null);
+  if (!value || typeof value !== "object" || Array.isArray(value)) { return out; }
+  for (const [raw, entry] of Object.entries(value)) {
+    const host = psNormalizeHost(raw);
+    if (!host || (host !== raw && "[" + host + "]" !== raw) || host.startsWith("*.") ||
+        !entry || typeof entry !== "object" || Array.isArray(entry)) { continue; }
+    const clean = {};
+    for (const key of ["blockModal", "blockConditional", "blockCreate"]) {
+      if (typeof entry[key] === "boolean") { clean[key] = entry[key]; }
+    }
+    out[host] = clean;
+  }
+  return out;
+}
+
+function psEffectiveCfg(cfg, override) {
+  return Object.assign({}, cfg, override);
+}
+
+function psHostInScope(host, cfg) {
+  const listed = (cfg.domains || []).some((raw) => {
+    const domain = psNormalizeHost(raw);
+    if (!domain) { return false; }
+    return domain.startsWith("*.") ?
+      host === domain.slice(2) || host.endsWith(domain.slice(1)) : host === domain;
+  });
+  return cfg.mode === "custom" ? listed : !listed;
 }
 
 function psPickPatchFile(cfg) {
@@ -65,19 +98,19 @@ function psPickPatchFile(cfg) {
 
 const PS_DEFAULTS = {
   enabled: true,
-  blockModal: true,        // navigator.credentials.get(), modal
-  blockConditional: true,  // navigator.credentials.get(), mediation:"conditional" (autofill)
-  blockCreate: true,       // navigator.credentials.create()
-  mode: "everywhere",      // "everywhere" = block all except listed domains; "custom" = block only listed domains
+  blockModal: true,
+  blockConditional: true,
+  blockCreate: true,
+  hideSupport: false,
+  siteOverrides: {},
+  mode: "everywhere",
   domains: []
 };
 
-const CS_ENGINE = "passkey-shield-engine";
-const CS_RELAY = "passkey-shield-relay";
+const CS_PREFIX = "passkey-shield-";
 
 async function psGetCfg() {
-  const stored = await chrome.storage.sync.get(PS_DEFAULTS);
-  return Object.assign({}, PS_DEFAULTS, stored);
+  return Object.assign({}, PS_DEFAULTS, await chrome.storage.sync.get(PS_DEFAULTS));
 }
 
 async function psDetectFirefox() {
@@ -93,55 +126,62 @@ async function psDetectFirefox() {
 let psChain = Promise.resolve();
 function psSchedule() {
   psChain = psChain.catch(() => {}).then(psApplyCfg).then(psUpdateBadge);
+  return psChain;
 }
 
 async function psApplyCfg() {
-  try { await chrome.scripting.unregisterContentScripts({ ids: [CS_ENGINE, CS_RELAY] }); } catch (_) {}
-
   const cfg = await psGetCfg();
-  if (!cfg.enabled) { return; }
-  const patch = psPickPatchFile(cfg);
-  if (!patch) { return; }
-
+  const scripts = [];
+  const firefox = await psDetectFirefox();
   const patterns = psDomainPatterns(cfg.domains);
-  let matches = ["<all_urls>"];
-  let excludeMatches;
-  if (cfg.mode === "custom") {
-    if (patterns.length === 0) { return; } // nothing to block
-    matches = patterns;
-  } else if (patterns.length > 0) {
-    excludeMatches = patterns;
+  const overrides = psSiteOverrides(cfg.siteOverrides);
+  const hosts = Object.keys(overrides);
+  const addEngine = (id, matches, excludeMatches, effective) => {
+    const patch = psPickPatchFile(effective);
+    const files = cfg.hideSupport ? ["content/relay.js"] : [];
+    if (patch) { files.push(patch); }
+    if (!files.length || !matches.length) { return; }
+    const script = {
+      id: CS_PREFIX + id,
+      matches: matches,
+      js: files,
+      runAt: "document_start",
+      allFrames: true,
+      world: "MAIN"
+    };
+    if (excludeMatches.length) { script.excludeMatches = excludeMatches; }
+    if (!firefox) { script.matchOriginAsFallback = true; }
+    scripts.push(script);
+  };
+
+  if (cfg.enabled && (cfg.mode !== "custom" || patterns.length)) {
+    addEngine("engine", cfg.mode === "custom" ? patterns : ["<all_urls>"],
+      (cfg.mode === "custom" ? [] : patterns).concat(hosts.map(psToPattern)), cfg);
+    hosts.forEach((host, index) => {
+      if (!psHostInScope(host, cfg)) { return; }
+      addEngine("site-" + index, [psToPattern(host)], [], psEffectiveCfg(cfg, overrides[host]));
+    });
+    scripts.push({
+      id: CS_PREFIX + "relay",
+      matches: ["<all_urls>"],
+      js: ["content/relay.js"],
+      runAt: "document_start",
+      allFrames: true
+    });
   }
 
-  const engineScript = {
-    id: CS_ENGINE,
-    matches: matches,
-    js: [patch],
-    runAt: "document_start",
-    allFrames: true,
-    world: "MAIN"
-  };
-  if (excludeMatches) { engineScript.excludeMatches = excludeMatches; }
-  if (!(await psDetectFirefox())) { engineScript.matchOriginAsFallback = true; }
-
-  const relayScript = {
-    id: CS_RELAY,
-    matches: ["<all_urls>"],
-    js: ["content/relay.js"],
-    runAt: "document_start",
-    allFrames: true
-  };
-
-  await chrome.scripting.registerContentScripts([engineScript, relayScript]);
+  // Replace only our registrations. Registering a batch validates it as a unit.
+  const current = await chrome.scripting.getRegisteredContentScripts();
+  const ids = current.filter((s) => s.id.startsWith(CS_PREFIX)).map((s) => s.id);
+  if (ids.length) { await chrome.scripting.unregisterContentScripts({ ids: ids }); }
+  if (scripts.length) { await chrome.scripting.registerContentScripts(scripts); }
 }
 
 async function psUpdateBadge() {
-  try {
-    const res = await chrome.storage.local.get({ blockedTotal: 0 });
-    const text = res.blockedTotal > 0 ? String(Math.min(res.blockedTotal, 999)) : "";
-    await chrome.action.setBadgeText({ text: text });
-    await chrome.action.setBadgeBackgroundColor({ color: "#C0392B" });
-  } catch (_) {}
+  const res = await chrome.storage.local.get({ blockedTotal: 0 });
+  const text = res.blockedTotal > 0 ? String(Math.min(res.blockedTotal, 999)) : "";
+  await chrome.action.setBadgeText({ text: text });
+  await chrome.action.setBadgeBackgroundColor({ color: "#C0392B" });
 }
 
 chrome.runtime.onInstalled.addListener(async () => {
@@ -153,22 +193,46 @@ chrome.runtime.onInstalled.addListener(async () => {
     }
     if (Object.keys(missing).length > 0) { await chrome.storage.sync.set(missing); }
   } catch (_) {}
-  psSchedule();
+  psSchedule().catch(console.error);
 });
 
-chrome.runtime.onStartup.addListener(psSchedule);
+chrome.runtime.onStartup.addListener(() => { psSchedule().catch(console.error); });
 
 chrome.storage.onChanged.addListener((changes, area) => {
-  if (area === "sync") { psSchedule(); }
-  else if (area === "local" && changes.blockedTotal) { psUpdateBadge(); }
+  if (area === "sync") { psSchedule().catch(console.error); }
 });
 
-chrome.runtime.onMessage.addListener((msg) => {
-  if (msg && msg.type === "blocked") {
-    chrome.storage.local.get({ blockedTotal: 0 }).then((res) => {
-      return chrome.storage.local.set({ blockedTotal: res.blockedTotal + 1 });
-    }).catch(() => {});
+// Serialize increments and reset, so bursts cannot lose counts or undo a reset.
+let psCounterChain = Promise.resolve();
+chrome.runtime.onMessage.addListener((msg, sender, respond) => {
+  if (!msg || !sender.id || sender.id !== chrome.runtime.id) { return; }
+  if (msg.type === "applyConfig") {
+    psSchedule().then(() => respond({ ok: true }), () => respond({ ok: false }));
+    return true;
   }
+  if (msg.type !== "blocked" && msg.type !== "resetCounts") { return; }
+  // Page events cannot reset counters. Only extension pages can request reset.
+  if (msg.type === "resetCounts" && (!sender.url ||
+      !sender.url.startsWith(chrome.runtime.getURL("popup/")))) { return; }
+  psCounterChain = psCounterChain.catch(() => {}).then(async () => {
+    if (msg.type === "resetCounts") {
+      await chrome.storage.local.set({ blockedTotal: 0, blockedBySite: {} });
+    } else {
+      let host;
+      try { host = new URL(sender.url).hostname; } catch (_) { return; }
+      if (!host) { return; }
+      const res = await chrome.storage.local.get({ blockedTotal: 0, blockedBySite: {} });
+      const sites = Object.assign(Object.create(null), res.blockedBySite);
+      sites[host] = (Number(sites[host]) || 0) + 1;
+      await chrome.storage.local.set({
+        blockedTotal: (Number(res.blockedTotal) || 0) + 1,
+        blockedBySite: sites
+      });
+    }
+    await psUpdateBadge();
+  });
+  psCounterChain.then(() => respond({ ok: true }), () => respond({ ok: false }));
+  return true;
 });
 
-psSchedule();
+psSchedule().catch(console.error);

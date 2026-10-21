@@ -5,53 +5,87 @@ const PS_DEFAULTS = {
   blockModal: true,
   blockConditional: true,
   blockCreate: true,
+  hideSupport: false,
+  siteOverrides: {},
   mode: "everywhere",
   domains: []
 };
+const SITE_FIELDS = {
+  blockModal: "siteModal",
+  blockConditional: "siteConditional",
+  blockCreate: "siteCreate"
+};
+let activeHost = "";
 
 function hostOf(url) {
-  try { return new URL(url).hostname; } catch (_) { return ""; }
+  try {
+    const parsed = new URL(url);
+    return /^https?:$/.test(parsed.protocol) ? parsed.hostname : "";
+  } catch (_) { return ""; }
+}
+
+async function getCfg() {
+  return Object.assign({}, PS_DEFAULTS, await chrome.storage.sync.get(PS_DEFAULTS));
+}
+
+async function applyConfig() {
+  const reply = await chrome.runtime.sendMessage({ type: "applyConfig" });
+  if (!reply || !reply.ok) { throw new Error("Could not apply settings. Try again."); }
+}
+
+async function showCounts() {
+  const res = await chrome.storage.local.get({ blockedTotal: 0, blockedBySite: {} });
+  $("count").textContent = "blocked: " + res.blockedTotal;
+  $("siteCount").textContent = "blocked on this site: " +
+    (activeHost ? (res.blockedBySite[activeHost] || 0) : 0);
+}
+
+function showSite(cfg) {
+  const override = Object.hasOwn(cfg.siteOverrides || {}, activeHost) ? cfg.siteOverrides[activeHost] : {};
+  for (const [key, id] of Object.entries(SITE_FIELDS)) {
+    $(id).checked = typeof override[key] === "boolean" ? override[key] : cfg[key];
+  }
+  $("siteStatus").textContent = Object.hasOwn(cfg.siteOverrides || {}, activeHost) ?
+    "Site override saved" : "Using global settings";
 }
 
 async function init() {
-  const cfg = Object.assign({}, PS_DEFAULTS, await chrome.storage.sync.get(PS_DEFAULTS));
-  $("enabled").checked = cfg.enabled;
-  $("blockModal").checked = cfg.blockModal;
-  $("blockConditional").checked = cfg.blockConditional;
-  $("blockCreate").checked = cfg.blockCreate;
+  const cfg = await getCfg();
+  for (const key of ["enabled", "blockModal", "blockConditional", "blockCreate", "hideSupport"]) {
+    $(key).checked = cfg[key];
+  }
   const modeInput = document.querySelector('input[name="mode"][value="' + cfg.mode + '"]');
   if (modeInput) { modeInput.checked = true; }
   $("domains").value = (cfg.domains || []).join("\n");
 
-  const res = await chrome.storage.local.get({ blockedTotal: 0 });
-  $("count").textContent = res.blockedTotal > 0 ? "blocked: " + res.blockedTotal : "";
-
-  let host = "";
   try {
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-    host = tab && tab.url ? hostOf(tab.url) : "";
+    activeHost = tab && tab.url ? hostOf(tab.url) : "";
   } catch (_) {}
-  if (host) {
-    $("siteRow").hidden = false;
-    $("siteHost").textContent = host;
-    setSiteButton((cfg.domains || []).includes(host));
-    $("siteBtn").onclick = async () => {
-      const cur = await chrome.storage.sync.get({ domains: [] });
-      const list = (cur.domains || []).filter(Boolean);
-      const idx = list.indexOf(host);
-      if (idx >= 0) { list.splice(idx, 1); } else { list.push(host); }
-      await chrome.storage.sync.set({ domains: list });
-      $("domains").value = list.join("\n");
-      setSiteButton(idx < 0);
-    };
+  if (activeHost) {
+    $("siteSection").hidden = false;
+    $("siteHost").textContent = activeHost;
+    setSiteButton((cfg.domains || []).includes(activeHost));
+    showSite(cfg);
   }
+  await showCounts();
 }
 
 function setSiteButton(inList) {
   $("siteBtn").textContent = inList ? "Remove from list" : "Add to list";
 }
 
-$("save").onclick = async () => {
+// Surface async failures instead of claiming settings were successfully applied.
+function action(id, status, run) {
+  $(id).onclick = async () => {
+    $(id).disabled = true;
+    try { await run(); }
+    catch (error) { $(status).textContent = error.message || "Could not save. Try again."; }
+    finally { $(id).disabled = false; }
+  };
+}
+
+action("save", "status", async () => {
   const domains = $("domains").value.split(/\n+/).map((s) => s.trim()).filter(Boolean);
   const modeInput = document.querySelector('input[name="mode"]:checked');
   await chrome.storage.sync.set({
@@ -59,11 +93,72 @@ $("save").onclick = async () => {
     blockModal: $("blockModal").checked,
     blockConditional: $("blockConditional").checked,
     blockCreate: $("blockCreate").checked,
+    hideSupport: $("hideSupport").checked,
     mode: modeInput ? modeInput.value : "everywhere",
     domains: domains
   });
-  $("status").textContent = "Saved";
-  setTimeout(() => { $("status").textContent = ""; }, 1500);
-};
+  await applyConfig();
+  if (activeHost) {
+    showSite(await getCfg());
+    setSiteButton(domains.includes(activeHost));
+  }
+  $("status").textContent = "Saved. Reload the site.";
+});
 
-document.addEventListener("DOMContentLoaded", init);
+action("siteBtn", "siteStatus", async () => {
+  if (!activeHost) { return; }
+  const cur = await getCfg();
+  const list = (cur.domains || []).filter(Boolean);
+  const idx = list.indexOf(activeHost);
+  if (idx >= 0) { list.splice(idx, 1); } else { list.push(activeHost); }
+  await chrome.storage.sync.set({ domains: list });
+  await applyConfig();
+  $("domains").value = list.join("\n");
+  setSiteButton(idx < 0);
+});
+
+action("saveSite", "siteStatus", async () => {
+  if (!activeHost) { return; }
+  const cfg = await getCfg();
+  const overrides = Object.assign(Object.create(null), cfg.siteOverrides);
+  const entry = {};
+  for (const [key, id] of Object.entries(SITE_FIELDS)) { entry[key] = $(id).checked; }
+  overrides[activeHost] = entry;
+  await chrome.storage.sync.set({ siteOverrides: overrides });
+  await applyConfig();
+  showSite(await getCfg());
+});
+
+action("clearSite", "siteStatus", async () => {
+  if (!activeHost) { return; }
+  const cfg = await getCfg();
+  const overrides = Object.assign(Object.create(null), cfg.siteOverrides);
+  delete overrides[activeHost];
+  await chrome.storage.sync.set({ siteOverrides: overrides });
+  await applyConfig();
+  showSite(await getCfg());
+});
+
+action("reset", "status", async () => {
+  const reply = await chrome.runtime.sendMessage({ type: "resetCounts" });
+  if (!reply || !reply.ok) { throw new Error("Could not reset counters. Try again."); }
+  await showCounts();
+  $("status").textContent = "Counters reset";
+});
+
+for (const button of document.querySelectorAll("button.info")) {
+  button.onclick = () => {
+    const help = $(button.dataset.help);
+    help.hidden = !help.hidden;
+    button.setAttribute("aria-expanded", String(!help.hidden));
+  };
+}
+
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === "local" && (changes.blockedTotal || changes.blockedBySite)) {
+    showCounts().catch(() => {});
+  }
+});
+document.addEventListener("DOMContentLoaded", () => {
+  init().catch((error) => { $("status").textContent = error.message; });
+});

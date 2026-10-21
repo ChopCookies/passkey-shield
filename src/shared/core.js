@@ -30,7 +30,7 @@ function psNormalizeHost(raw) {
 
 function psToPattern(host) {
   if (!host) { return null; }
-  return "*://" + host + "/*";
+  return "*://" + (host.includes(":") && !host.startsWith("[") ? "[" + host + "]" : host) + "/*";
 }
 
 function psDomainPatterns(domains) {
@@ -43,6 +43,37 @@ function psDomainPatterns(domains) {
     if (p && !seen.has(p)) { seen.add(p); out.push(p); }
   }
   return out;
+}
+
+// Overrides are exact hostnames, never wildcard rules. Ignore malformed values.
+function psSiteOverrides(value) {
+  const out = Object.create(null);
+  if (!value || typeof value !== "object" || Array.isArray(value)) { return out; }
+  for (const [raw, entry] of Object.entries(value)) {
+    const host = psNormalizeHost(raw);
+    if (!host || (host !== raw && "[" + host + "]" !== raw) || host.startsWith("*.") ||
+        !entry || typeof entry !== "object" || Array.isArray(entry)) { continue; }
+    const clean = {};
+    for (const key of ["blockModal", "blockConditional", "blockCreate"]) {
+      if (typeof entry[key] === "boolean") { clean[key] = entry[key]; }
+    }
+    out[host] = clean;
+  }
+  return out;
+}
+
+function psEffectiveCfg(cfg, override) {
+  return Object.assign({}, cfg, override);
+}
+
+function psHostInScope(host, cfg) {
+  const listed = (cfg.domains || []).some((raw) => {
+    const domain = psNormalizeHost(raw);
+    if (!domain) { return false; }
+    return domain.startsWith("*.") ?
+      host === domain.slice(2) || host.endsWith(domain.slice(1)) : host === domain;
+  });
+  return cfg.mode === "custom" ? listed : !listed;
 }
 
 function psPickPatchFile(cfg) {
