@@ -35,6 +35,11 @@ Every passkey prompt is the browser's response to a JavaScript call from the pag
 ### Opera
 Same as Chrome, but select `dist/opera/` and load via `opera://extensions` (Developer mode).
 
+> **Important:** load the **opera** or **chromium** build in Opera, never the
+> firefox zip. Both Chromium-format manifests now also work if you mix them up
+> (the Firefox manifest additionally declares a `service_worker`), but the
+> dedicated opera build is the tested path.
+
 ### Firefox
 1. Open `about:debugging#/runtime/this-moment`
 2. Click **Load Temporary Add-on**, pick `manifest.json` inside `dist/firefox/`
