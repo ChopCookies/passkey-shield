@@ -8,7 +8,9 @@
       "id": "passkey-shield@studiochop.de",
       "strict_min_version": "140.0",
       "data_collection_permissions": {
-        "required": ["none"],
+        "required": [
+          "none"
+        ],
         "optional": []
       }
     },
@@ -16,10 +18,19 @@
       "strict_min_version": "142.0"
     }
   },
-  "permissions": ["storage", "scripting", "tabs"],
-  "host_permissions": ["<all_urls>"],
+  "permissions": [
+    "storage",
+    "scripting",
+    "tabs"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
   "background": {
-    "scripts": ["background/sw.js"]
+    "service_worker": "background/sw.js",
+    "scripts": [
+      "background/sw.js"
+    ]
   },
   "action": {
     "default_popup": "popup/popup.html",
