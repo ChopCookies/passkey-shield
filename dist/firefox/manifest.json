@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Passkey Shield",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Blocks passkey (WebAuthn) login prompts, autofill suggestions and creation nudges.",
   "browser_specific_settings": {
     "gecko": {

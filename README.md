@@ -6,13 +6,28 @@ Works on Chrome, Chromium, Opera, Edge, Brave, Vivaldi and Firefox 140+ (desktop
 
 ## Download prebuilt
 
-Grab the ready-to-load zips from the [latest release](https://github.com/ChopCookies/passkey-shield/releases/latest):
+Current **0.2.1** packages are available directly from this repository:
 
-- `passkey-shield-firefox.zip` — Firefox (also the file to submit/sign on AMO)
-- `passkey-shield-chromium.zip` — Chrome, Edge, Brave, Vivaldi, Chromium
-- `passkey-shield-opera.zip` — Opera
+- [passkey-shield-opera.zip](https://github.com/ChopCookies/passkey-shield/blob/main/dist/passkey-shield-opera.zip) — Opera / Opera Add-ons submission
+- [passkey-shield-chromium.zip](https://github.com/ChopCookies/passkey-shield/blob/main/dist/passkey-shield-chromium.zip) — Chrome, Edge, Brave, Vivaldi, Chromium
+- [passkey-shield-firefox.zip](https://github.com/ChopCookies/passkey-shield/blob/main/dist/passkey-shield-firefox.zip) — Firefox / AMO signing
 
-The `dist/` folder in this repo contains the same builds unpacked.
+Open the relevant file and use **Download raw file**. The `dist/` folder also
+contains each build unpacked. Release assets are separate snapshots; the old
+`v0.1.0` release does not contain this manifest fix.
+
+### Opera submission
+
+Upload `dist/passkey-shield-opera.zip`. Its `manifest.json` is directly at the
+archive root. GitHub's **Code → Download ZIP** downloads the entire repository
+and is not a store submission package.
+
+Version 0.2.1 fixes an overlong Opera/Chromium manifest description (141
+characters; Opera allows at most 132). The source and packaged manifests now
+use the same short description. The build validates this limit, referenced
+resources and every ZIP member before reporting success. This validates the
+package locally; acceptance by Opera Add-ons is determined by its submission
+portal.
 
 ## How it works
 
@@ -64,6 +79,7 @@ Default settings already block everything everywhere. If a site's passkey flow i
 
 ```
 node --test tests/engine.test.mjs          # unit tests (engine + domain parser)
+python3 -m unittest discover -s tests -p 'test_*.py'  # manifest/package regressions
 python3 tools/build.py                     # build dist/chromium, dist/opera, dist/firefox
 .venv/bin/python tools/browser_test.py     # real-browser verification (needs playwright)
 node tools/gen-engine.mjs                  # regenerate engine patch files

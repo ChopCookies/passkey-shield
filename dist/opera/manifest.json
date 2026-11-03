@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Passkey Shield",
-  "version": "0.2.0",
-  "description": "Blocks passkey (WebAuthn) login prompts, autofill suggestions and creation nudges. Works on Chrome, Chromium, Opera, Edge, Brave and Firefox.",
+  "version": "0.2.1",
+  "description": "Blocks passkey (WebAuthn) login prompts, autofill suggestions and creation nudges.",
   "permissions": ["storage", "scripting", "tabs"],
   "host_permissions": ["<all_urls>"],
   "background": {
