@@ -1,0 +1,30 @@
+name: Extension package checks
+
+on:
+  push:
+    branches: [main, 'fix/**']
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Engine and domain tests
+        run: node --test tests/engine.test.mjs
+      - name: Manifest and packaging regressions
+        run: python3 -m unittest discover -s tests -p 'test_*.py'
+      - name: Rebuild and verify all committed packages
+        run: |
+          python3 tools/build.py
+          git diff --exit-code -- dist/
